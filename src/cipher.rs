@@ -282,7 +282,7 @@ mod tests {
 
     #[test]
     fn decrypt_encrypted_data_is_original_data() {
-        let key = Key::from_str("password");
+        let key = Key::from_str("password", b"same shit everytime").unwrap();
 
         // Generate 1 MB of random plaintext.
         // Encrypt it, then decrypt it and check that the two plain text matches.

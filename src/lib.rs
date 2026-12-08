@@ -11,7 +11,9 @@ fn handle_encryption(password: &str, hint: Option<String>, paths: Vec<path::Path
         println!("Password length is short. Please consider using a longer password.")
     }
 
-    let key = key::Key::from_str(password);
+    let salt = b"same shit everytime";
+
+    let key = key::Key::from_str(password, salt).unwrap();
 
     for path in &paths {
         if !is_encryptable_file(path) {
@@ -50,7 +52,9 @@ fn handle_encryption(password: &str, hint: Option<String>, paths: Vec<path::Path
 }
 
 fn handle_decryption(password: &str, paths: Vec<path::PathBuf>) {
-    let key = key::Key::from_str(password);
+    let salt = b"same shit everytime";
+
+    let key = key::Key::from_str(password, salt).unwrap();
 
     for path in &paths {
         if !is_zug_file(path) {
