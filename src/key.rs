@@ -1,5 +1,6 @@
 use argon2::{Algorithm, Argon2, Params, Version, password_hash::Error};
 
+pub const SALT_LENGTH: usize = 16;
 const KEY_LENGTH: usize = 32;
 // 2 GiB memory, 1 iteration, 4 lanes (RFC 9106 first recommended option)
 const M_COST_KIB: u32 = 2 * 1024 * 1024; // 2_097_152 KiB = 2 GiB
@@ -13,6 +14,11 @@ const P_COST: u32 = 4;
 #[derive(Debug)]
 pub struct Key {
     hash: [u8; KEY_LENGTH],
+}
+
+/// Generates a salt of the recommended length
+pub fn generate_salt() -> [u8; SALT_LENGTH] {
+    argon2::password_hash::generate_salt()
 }
 
 fn argon2_instance() -> Result<Argon2<'static>, Error> {

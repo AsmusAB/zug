@@ -8,7 +8,7 @@ use aes_gcm_siv::{
     aead::{Aead, Generate, KeyInit},
 };
 
-use crate::key::Key;
+use crate::key::{self, Key};
 
 const ENCRYPTION_BUFFER_SIZE: usize = 1024 * 64;
 const AUTH_TAG_SIZE: usize = 16;
@@ -43,16 +43,28 @@ impl From<aes_gcm_siv::Error> for Error {
 ///
 /// # Type Parameters
 /// - `R`: The type of the inner reader. Must implement `std::io::Read`.
-pub struct EncryptionReader<R> {
+pub struct EncryptionReader<R: Seek> {
     reader: BufReader<R>,
 }
 
-impl<R: Read> EncryptionReader<R> {
+impl<R: Read + Seek> EncryptionReader<R> {
     /// Creates a new `EncryptionReader` from any type that implements `Read`.
     pub fn from_reader(source: R) -> EncryptionReader<R> {
         EncryptionReader {
             reader: BufReader::with_capacity(READER_BUFFER_SIZE, source),
         }
+    }
+
+    pub fn read_salt(&mut self) -> Option<[u8; key::SALT_LENGTH]> {
+        let curr_index = self.reader.stream_position().ok()?;
+        if curr_index != 0 {
+            panic!("Not at position to read salt.")
+        }
+
+        let mut salt = [0u8; key::SALT_LENGTH];
+        self.reader.read_exact(&mut salt).ok()?;
+
+        Some(salt)
     }
 
     /// Consumes the `EncryptionReader` and returns the inner `BufReader`.
@@ -95,6 +107,7 @@ impl<W: Write> EncryptionWriter<W> {
 ///
 /// The output format is:
 /// ```text
+/// [salt (16 bytes)]
 /// [hint_len (1 byte)]
 /// [hint (hint_len bytes)]
 /// repeat for each block:
@@ -118,6 +131,7 @@ impl<W: Write> EncryptionWriter<W> {
 /// `Ok(())` on success, or `Error` on I/O or encryption failure.
 pub fn encrypt_from_stream<R: Read + Seek, W: Write>(
     key: &Key,
+    salt: &[u8; key::SALT_LENGTH],
     hint: Option<String>,
     reader: &mut EncryptionReader<R>,
     writer: &mut EncryptionWriter<W>,
@@ -126,6 +140,8 @@ pub fn encrypt_from_stream<R: Read + Seek, W: Write>(
     let reader = reader.inner();
     let aes_key: &aes_gcm_siv::Key<Aes256GcmSiv> = &key.bytes().into();
     let cipher = Aes256GcmSiv::new(aes_key);
+
+    writer.write_all(salt)?;
 
     let hint_bytes = hint.unwrap_or_default().into_bytes();
     writer.write_all(&[(hint_bytes.len() as u8)])?;
@@ -157,6 +173,7 @@ pub fn encrypt_from_stream<R: Read + Seek, W: Write>(
 ///
 /// The input format is expected to be:
 /// ```text
+/// [salt (16 bytes)]
 /// [hint_len (1 byte)]
 /// [hint (hint_len bytes)]
 /// repeat for each block:
@@ -221,7 +238,7 @@ pub fn decrypt_from_stream<R: Read + Seek, W: Write>(
 /// Extracts the hint string from the beginning of an encrypted file, if present.
 ///
 /// Assumes the file format starts with:
-/// `[hint_len (1 byte)][hint (hint_len bytes)]`
+/// `[salt (16 bytes)][hint_len (1 byte)][hint (hint_len bytes)]`
 ///
 /// # Arguments
 ///
@@ -282,7 +299,8 @@ mod tests {
 
     #[test]
     fn decrypt_encrypted_data_is_original_data() {
-        let key = Key::from_str("password", b"same shit everytime").unwrap();
+        let salt = key::generate_salt();
+        let key = Key::from_str("password", &salt).unwrap();
 
         // Generate 1 MB of random plaintext.
         // Encrypt it, then decrypt it and check that the two plain text matches.
@@ -298,11 +316,21 @@ mod tests {
             let writer = std::io::BufWriter::new(&mut writer_buf);
             let mut writer = EncryptionWriter::from_writer(writer);
 
-            encrypt_from_stream(&key, Some("Hi".to_string()), &mut reader, &mut writer).unwrap();
+            encrypt_from_stream(
+                &key,
+                &salt,
+                Some("Hi".to_string()),
+                &mut reader,
+                &mut writer,
+            )
+            .unwrap();
         }
 
         let cipher_text = writer_buf;
         let mut reader = EncryptionReader::from_reader(create_cusor(cipher_text.clone()));
+
+        let salt = reader.read_salt().unwrap();
+        let key = Key::from_str("password", &salt).unwrap();
 
         let mut decrypted_plain_text = Vec::new();
         {

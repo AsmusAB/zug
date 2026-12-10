@@ -11,9 +11,8 @@ fn handle_encryption(password: &str, hint: Option<String>, paths: Vec<path::Path
         println!("Password length is short. Please consider using a longer password.")
     }
 
-    let salt = b"same shit everytime";
-
-    let key = key::Key::from_str(password, salt).unwrap();
+    let salt = key::generate_salt();
+    let key = key::Key::from_str(password, &salt).unwrap();
 
     for path in &paths {
         if !is_encryptable_file(path) {
@@ -38,7 +37,7 @@ fn handle_encryption(password: &str, hint: Option<String>, paths: Vec<path::Path
         let mut writer = cipher::EncryptionWriter::from_writer(output_file);
 
         let encryption_result =
-            cipher::encrypt_from_stream(&key, hint.clone(), &mut reader, &mut writer);
+            cipher::encrypt_from_stream(&key, &salt, hint.clone(), &mut reader, &mut writer);
         writer.flush().expect("Could not flush writer");
 
         match encryption_result {
@@ -52,10 +51,6 @@ fn handle_encryption(password: &str, hint: Option<String>, paths: Vec<path::Path
 }
 
 fn handle_decryption(password: &str, paths: Vec<path::PathBuf>) {
-    let salt = b"same shit everytime";
-
-    let key = key::Key::from_str(password, salt).unwrap();
-
     for path in &paths {
         if !is_zug_file(path) {
             println!("Not a file encrypted using zug");
@@ -69,6 +64,9 @@ fn handle_decryption(password: &str, paths: Vec<path::PathBuf>) {
 
         let mut reader = cipher::EncryptionReader::from_reader(input_file);
         let mut writer = cipher::EncryptionWriter::from_writer(output_file);
+
+        let salt = reader.read_salt().unwrap();
+        let key = key::Key::from_str(password, &salt).unwrap();
 
         let decryption_result = cipher::decrypt_from_stream(&key, &mut reader, &mut writer);
         writer.flush().expect("Could not flush writer");
