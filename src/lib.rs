@@ -11,8 +11,6 @@ fn handle_encryption(password: &str, hint: Option<String>, paths: Vec<path::Path
         println!("Password length is short. Please consider using a longer password.")
     }
 
-    let key = key::Key::from_str(password);
-
     for path in &paths {
         if !is_encryptable_file(path) {
             println!("Can only encrypt files with an extension.");
@@ -36,7 +34,7 @@ fn handle_encryption(password: &str, hint: Option<String>, paths: Vec<path::Path
         let mut writer = cipher::EncryptionWriter::from_writer(output_file);
 
         let encryption_result =
-            cipher::encrypt_from_stream(&key, hint.clone(), &mut reader, &mut writer);
+            cipher::encrypt_from_stream(password, hint.clone(), &mut reader, &mut writer);
         writer.flush().expect("Could not flush writer");
 
         match encryption_result {
@@ -50,8 +48,6 @@ fn handle_encryption(password: &str, hint: Option<String>, paths: Vec<path::Path
 }
 
 fn handle_decryption(password: &str, paths: Vec<path::PathBuf>) {
-    let key = key::Key::from_str(password);
-
     for path in &paths {
         if !is_zug_file(path) {
             println!("Not a file encrypted using zug");
@@ -66,7 +62,7 @@ fn handle_decryption(password: &str, paths: Vec<path::PathBuf>) {
         let mut reader = cipher::EncryptionReader::from_reader(input_file);
         let mut writer = cipher::EncryptionWriter::from_writer(output_file);
 
-        let decryption_result = cipher::decrypt_from_stream(&key, &mut reader, &mut writer);
+        let decryption_result = cipher::decrypt_from_stream(password, &mut reader, &mut writer);
         writer.flush().expect("Could not flush writer");
 
         match decryption_result {

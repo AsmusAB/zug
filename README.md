@@ -8,7 +8,7 @@ The project derives its name from the Swiss canton of *Zug*. Switzerland being o
 
 ## Features
 
-- Encrypt and decrypt files using a password-derived 256-bit key (SHA-256 hashed).
+- Encrypt and decrypt files using a password-derived 256-bit key (Argon2 hash).
 - Embed optional human-readable hints in encrypted files.
 - Secure, chunked streaming encryption with AES-256-GCM-SIV.
 - Authentication on every encrypted block.
@@ -56,11 +56,11 @@ zug encrypt --hint "my hint" my-file.txt
 ## Internals
 
 - Key Derivation:
-  Passwords are hashed with SHA-256 to produce a 256-bit key.
+  Passwords are hashed with Argon2 to produce a 256-bit key.
 
 - Encryption Format:
   The encrypted file is structured as follows:
-
+      [16-byte salt]
       [1-byte hint length]
       [hint bytes]
 
