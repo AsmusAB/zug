@@ -8,7 +8,7 @@ use aes_gcm_siv::{
     aead::{Aead, Generate, KeyInit},
 };
 
-use crate::key::{self, Key};
+use crate::key;
 
 const ENCRYPTION_BUFFER_SIZE: usize = 1024 * 64;
 const AUTH_TAG_SIZE: usize = 16;
@@ -22,19 +22,21 @@ const WRITER_BUFFER_SIZE: usize =
 #[derive(Debug)]
 /// Represents possible errors that can occur when encrypting a file.
 pub enum Error {
-    WriteToStreamError,
-    AesError,
+    KeyDerivation,
+    WriteToStream,
+    Aes,
+    MalformedFile,
 }
 
 impl From<std::io::Error> for Error {
     fn from(_: std::io::Error) -> Self {
-        Error::WriteToStreamError
+        Error::WriteToStream
     }
 }
 
 impl From<aes_gcm_siv::Error> for Error {
     fn from(_: aes_gcm_siv::Error) -> Self {
-        Error::AesError
+        Error::Aes
     }
 }
 
@@ -121,27 +123,29 @@ impl<W: Write> EncryptionWriter<W> {
 ///
 /// # Arguments
 ///
-/// * `key` – The AES key used for encryption.
+/// * `password` – The password used for key derivation.
 /// * `hint` – An optional string hint to embed in the encrypted file.
 /// * `reader` – Input file reader.
 /// * `writer` – Output file writer.
 ///
 /// # Returns
 ///
-/// `Ok(())` on success, or `Error` on I/O or encryption failure.
+/// `Ok(())` on success, or `Error` on key derivation, I/O or encryption failure.
 pub fn encrypt_from_stream<R: Read + Seek, W: Write>(
-    key: &Key,
-    salt: &[u8; key::SALT_LENGTH],
+    password: &str,
     hint: Option<String>,
     reader: &mut EncryptionReader<R>,
     writer: &mut EncryptionWriter<W>,
 ) -> Result<(), Error> {
     let writer = writer.inner();
     let reader = reader.inner();
+
+    let salt = key::generate_salt();
+    let key = key::Key::from_str(password, &salt).ok_or(Error::KeyDerivation)?;
     let aes_key: &aes_gcm_siv::Key<Aes256GcmSiv> = &key.bytes().into();
     let cipher = Aes256GcmSiv::new(aes_key);
 
-    writer.write_all(salt)?;
+    writer.write_all(&salt)?;
 
     let hint_bytes = hint.unwrap_or_default().into_bytes();
     writer.write_all(&[(hint_bytes.len() as u8)])?;
@@ -187,7 +191,7 @@ pub fn encrypt_from_stream<R: Read + Seek, W: Write>(
 ///
 /// # Arguments
 ///
-/// * `key` – The AES key used for decryption.
+/// * `password` – The password used for key derivation.
 /// * `reader` – Encrypted input file reader.
 /// * `writer` – Decrypted output file writer.
 ///
@@ -195,12 +199,15 @@ pub fn encrypt_from_stream<R: Read + Seek, W: Write>(
 ///
 /// `Ok(())` on success, or `Error` on I/O or authentication failure.
 pub fn decrypt_from_stream<R: Read + Seek, W: Write>(
-    key: &Key,
+    password: &str,
     reader: &mut EncryptionReader<R>,
     writer: &mut EncryptionWriter<W>,
 ) -> Result<(), Error> {
+    let salt = reader.read_salt().ok_or(Error::MalformedFile)?;
     let reader = reader.inner();
     let writer = writer.inner();
+
+    let key = key::Key::from_str(password, &salt).ok_or(Error::KeyDerivation)?;
     let aes_key: &aes_gcm_siv::Key<Aes256GcmSiv> = &key.bytes().into();
     let cipher = Aes256GcmSiv::new(aes_key);
 
@@ -299,9 +306,6 @@ mod tests {
 
     #[test]
     fn decrypt_encrypted_data_is_original_data() {
-        let salt = key::generate_salt();
-        let key = Key::from_str("password", &salt).unwrap();
-
         // Generate 1 MB of random plaintext.
         // Encrypt it, then decrypt it and check that the two plain text matches.
         let mut initial_plain_text = vec![0u8; 1024 * 1024];
@@ -316,28 +320,19 @@ mod tests {
             let writer = std::io::BufWriter::new(&mut writer_buf);
             let mut writer = EncryptionWriter::from_writer(writer);
 
-            encrypt_from_stream(
-                &key,
-                &salt,
-                Some("Hi".to_string()),
-                &mut reader,
-                &mut writer,
-            )
-            .unwrap();
+            encrypt_from_stream("password", Some("Hi".to_string()), &mut reader, &mut writer)
+                .unwrap();
         }
 
         let cipher_text = writer_buf;
         let mut reader = EncryptionReader::from_reader(create_cusor(cipher_text.clone()));
-
-        let salt = reader.read_salt().unwrap();
-        let key = Key::from_str("password", &salt).unwrap();
 
         let mut decrypted_plain_text = Vec::new();
         {
             let writer = std::io::BufWriter::new(&mut decrypted_plain_text);
             let mut writer = EncryptionWriter::from_writer(writer);
 
-            decrypt_from_stream(&key, &mut reader, &mut writer).unwrap();
+            decrypt_from_stream("password", &mut reader, &mut writer).unwrap();
         }
 
         assert_ne!(initial_plain_text, cipher_text);
